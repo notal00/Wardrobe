@@ -26,6 +26,7 @@ header{position:sticky;top:0;z-index:5;padding:16px 18px 10px;backdrop-filter:bl
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;padding:8px 18px}
 @media(min-width:700px){.grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;text-align:left;display:block;width:100%}
+.card{position:relative}
 .card .ph{aspect-ratio:3/4;background:#ece7f7 center 30%/cover no-repeat}
 .card .t{padding:9px 11px 11px;font-size:13px;line-height:1.5}
 .card .t i{display:block;font-style:normal;color:var(--sub);font-size:11px}
@@ -51,6 +52,12 @@ input:focus,select:focus,textarea:focus{border-color:var(--acc)}
 .prev{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px}
 .prev div{aspect-ratio:1;background:#ece7f7 center/cover;border-radius:6px}
 .toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 16px;border-radius:99px;font-size:13px;z-index:20}
+.card.sel{outline:2px solid var(--acc);outline-offset:-2px}
+.ck{position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center}
+.thr{display:flex;gap:6px}.thr div{width:54px;aspect-ratio:3/4;background:#ece7f7 center 30%/cover;border-radius:6px}
+.thr .x{position:absolute;top:-4px;right:-4px;width:16px;height:16px;border-radius:50%;background:var(--ink);color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center}
+.card.out{padding:12px}
+.prev div{aspect-ratio:3/4}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 </style>
 </head>
@@ -63,7 +70,7 @@ const sb=supabase.createClient(SB_URL,SB_KEY);
 const CATS=['上衣','裙裤','外套','鞋包','配饰','家居服/睡衣','其他'];
 const STATUS={wearing:'在穿',idle:'闲置',to_sell:'想出手',sold:'已出手'};
 const PAGE=24;
-let S={uid:null,tab:'wearing',cat:'全部',items:[],count:{},more:false,urls:{}};
+let S={uid:null,tab:'wearing',cat:'全部',items:[],count:{},more:false,urls:{},sel:new Set(),mode:false,outfits:[],byId:{}};
 const $=s=>document.querySelector(s);
 const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function toast(t){const e=document.createElement('div');e.className='toast';e.textContent=t;document.body.append(e);setTimeout(()=>e.remove(),2200)}
@@ -88,7 +95,7 @@ async function counts(){
   (data||[]).forEach(r=>{if(r.status==='wearing')S.count.wearing++;else if(r.status==='idle'||r.status==='to_sell')S.count.idle++});
 }
 async function load(reset=true){
-  if(reset){S.items=[]}
+  if(reset){S.items=[]}if(S.tab==='outfits'){S.more=false;return}
   let q=sb.from('items').select('*').in('status',isIdle(S.tab)).order('created_at',{ascending:false}).range(S.items.length,S.items.length+PAGE-1);
   if(S.cat!=='全部')q=q.eq('category',S.cat);
   const {data,error}=await q;
@@ -98,29 +105,82 @@ async function load(reset=true){
     const {data:u}=await sb.storage.from('clothes').createSignedUrls(paths,86400);
     (u||[]).forEach(x=>{if(x.signedUrl)S.urls[x.path]=x.signedUrl});
   }
-  S.items=S.items.concat(data);S.more=data.length===PAGE;
+  data.forEach(i=>S.byId[i.id]=i);S.items=S.items.concat(data);S.more=data.length===PAGE;
 }
 
 /* 主界面 */
-async function render(){
-  const cats=['全部',...CATS];
-  $('#app').innerHTML=`<header>
-    <div class="tabs"><button data-t="wearing" class="${S.tab==='wearing'?'on':''}">我的衣橱<small>${S.count.wearing||0}</small></button>
-    <button data-t="idle" class="${S.tab==='idle'?'on':''}">闲置<small>${S.count.idle||0}</small></button></div>
-    <div class="chips">${cats.map(c=>`<button class="chip ${S.cat===c?'on':''}" data-c="${c}">${c}</button>`).join('')}</div></header>
-    ${S.items.length?`<div class="grid">${S.items.map(i=>`<button class="card" data-id="${i.id}">
-      <div class="ph" style="background-image:url('${S.urls[i.image_path]||''}')"></div>
-      <div class="t">${esc(i.name)}<i>${[i.color,i.category,i.status==='to_sell'?'想出手':''].filter(Boolean).join(' / ')}</i></div></button>`).join('')}</div>`
-      :'<div class="empty">这里还是空的<br>点下方「添加衣服」上传商家图</div>'}
-    ${S.more?'<div class="more"><button id="more">再显示一些</button></div>':''}
-    <div class="bar"><button class="btn" id="add">添加衣服</button></div>`;
-  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=async()=>{S.tab=b.dataset.t;await load();render()});
-  document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{S.cat=b.dataset.c;await load();render()});
-  document.querySelectorAll('.card').forEach(b=>b.onclick=()=>detail(S.items.find(i=>i.id===b.dataset.id)));
-  $('#add').onclick=addSheet;
-  const m=$('#more');if(m)m.onclick=async()=>{await load(false);render()};
+async function loadOutfits(){
+  const {data}=await sb.from('outfits').select('*').order('created_at',{ascending:false});
+  S.outfits=data||[];
+  const need=[...new Set(S.outfits.flatMap(o=>o.item_ids))].filter(id=>!S.byId[id]);
+  if(need.length){
+    const {data:its}=await sb.from('items').select('*').in('id',need);
+    const ps=(its||[]).filter(i=>i.image_path&&!S.urls[i.image_path]).map(i=>i.image_path);
+    if(ps.length){const {data:u}=await sb.storage.from('clothes').createSignedUrls(ps,86400);(u||[]).forEach(x=>{if(x.signedUrl)S.urls[x.path]=x.signedUrl})}
+    (its||[]).forEach(i=>S.byId[i.id]=i);
+  }
 }
-async function refresh(reset=true){await counts();await load(reset);render()}
+const th=id=>`<div style="background-image:url('${S.urls[(S.byId[id]||{}).image_path]||''}')"></div>`;
+const ids=o=>o.item_ids.filter(id=>S.byId[id]);
+function render(){
+  const y=scrollY,cats=['全部',...CATS],out=S.tab==='outfits',n=S.sel.size;
+  const tabs=[['wearing','我的衣橱',S.count.wearing],['idle','闲置',S.count.idle],['outfits','搭配',S.outfits.length]];
+  let body;
+  if(out)body=S.outfits.length?`<div class="grid" style="grid-template-columns:1fr">${S.outfits.map(o=>`<button class="card out" data-o="${o.id}">
+    <div class="thr">${ids(o).slice(0,5).map(th).join('')}</div><div class="t">${esc(o.name)}<i>${esc(o.scene||'')}</i></div></button>`).join('')}</div>`
+    :'<div class="empty">还没有搭配<br>点下方「自己搭配」开始</div>';
+  else body=S.items.length?`<div class="grid">${S.items.map(i=>`<button class="card ${S.sel.has(i.id)?'sel':''}" data-id="${i.id}">
+    <div class="ph" style="background-image:url('${S.urls[i.image_path]||''}')"></div>${S.sel.has(i.id)?'<span class="ck">✓</span>':''}</button>`).join('')}</div>`
+    :'<div class="empty">这里还是空的<br>点下方「添加衣服」上传商家图</div>';
+  $('#app').innerHTML=`<header><div class="tabs">${tabs.map(([k,v,c])=>`<button data-t="${k}" class="${S.tab===k?'on':''}">${v}<small>${c||0}</small></button>`).join('')}</div>
+    ${out?'':`<div class="chips">${cats.map(c=>`<button class="chip ${S.cat===c?'on':''}" data-c="${c}">${c}</button>`).join('')}</div>`}</header>
+    ${body}${!out&&S.more?'<div class="more"><button id="more">再显示一些</button></div>':''}
+    <div class="bar" style="flex-direction:column;align-items:center;gap:10px">
+    ${S.mode?`${n?`<div class="thr" style="max-width:100%;overflow-x:auto">${[...S.sel].map(id=>`<div data-rm="${id}" style="background-image:url('${S.urls[(S.byId[id]||{}).image_path]||''}');flex:none;position:relative"><b class="x">×</b></div>`).join('')}</div>`:'<div style="font-size:13px;color:var(--sub)">点衣服照片勾选</div>'}
+      <div style="display:flex;gap:8px"><button class="btn ghost" id="qt">退出</button><button class="btn ghost" id="cl">清空</button><button class="btn" id="sv" ${n?'':'disabled style="opacity:.4"'}>保存搭配（${n}件）</button></div>`
+    :`<div style="display:flex;gap:10px"><button class="btn ghost" id="mk">自己搭配</button><button class="btn" id="add">添加衣服</button></div>`}</div>`;
+  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=async()=>{S.tab=b.dataset.t;if(S.tab!=='wearing')S.mode=false;await load();render()});
+  document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{S.cat=b.dataset.c;await load();render()});
+  document.querySelectorAll('.card[data-id]').forEach(b=>b.onclick=()=>{const it=S.items.find(i=>i.id===b.dataset.id);
+    if(!S.mode)return detail(it);S.sel.has(it.id)?S.sel.delete(it.id):S.sel.add(it.id);render()});
+  document.querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>outfitSheet(S.outfits.find(o=>o.id===b.dataset.o)));
+  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{S.sel.delete(b.dataset.rm);render()});
+  const g=s=>$(s),m=g('#more');
+  if(m)m.onclick=async()=>{await load(false);render()};
+  if(g('#add'))g('#add').onclick=addSheet;
+  if(g('#mk'))g('#mk').onclick=async()=>{S.tab='wearing';S.mode=true;await load();render()};
+  if(g('#qt'))g('#qt').onclick=()=>{S.mode=false;S.sel.clear();render()};
+  if(g('#cl'))g('#cl').onclick=()=>{S.sel.clear();render()};
+  if(g('#sv'))g('#sv').onclick=saveOutfit;
+  scrollTo(0,y);
+}
+function saveOutfit(){
+  const list=[...S.sel];
+  const bg=sheet(`<h3 style="font-weight:300;margin:0">保存搭配</h3><div class="prev">${list.map(th).join('')}</div>
+    <label>名字</label><input id="n"><label>场景</label><input id="sc" placeholder="日常、拍照、秋冬…"><label>备注</label><textarea id="nt" rows="2"></textarea>
+    <div class="row"><button class="btn ghost" id="bk">继续选</button><button class="btn" id="ok">保存</button></div>`);
+  bg.querySelector('#bk').onclick=()=>bg.remove();
+  bg.querySelector('#ok').onclick=async()=>{
+    const {error}=await sb.from('outfits').insert({name:bg.querySelector('#n').value.trim()||'未命名搭配',scene:bg.querySelector('#sc').value.trim()||null,
+      note:bg.querySelector('#nt').value.trim()||null,item_ids:list});
+    if(error)return toast('保存失败：'+error.message);
+    bg.remove();S.sel.clear();S.mode=false;S.tab='outfits';toast('已保存搭配');await refresh();
+  };
+}
+function outfitSheet(o){
+  const bg=sheet(`<h3 style="font-weight:300;margin:0">${esc(o.name)}</h3><div style="color:var(--sub);font-size:13px;margin-top:4px">${esc(o.scene||'')}</div>
+    <div class="prev" style="grid-template-columns:repeat(3,1fr)">${ids(o).map(th).join('')}</div>
+    ${o.note?`<p style="font-size:14px">${esc(o.note)}</p>`:''}
+    <div class="row"><button class="btn ghost" id="cx">关闭</button><button class="btn warn" id="dl">删除这套</button></div>`);
+  bg.querySelector('#cx').onclick=()=>bg.remove();
+  bg.querySelector('#dl').onclick=async function(){
+    if(this.dataset.s!=='1'){this.dataset.s='1';this.textContent='再点一次确认';return}
+    const {error}=await sb.from('outfits').delete().eq('id',o.id);
+    if(error)return toast('删除失败：'+error.message);
+    bg.remove();toast('已删除');refresh();
+  };
+}
+async function refresh(reset=true){await counts();await load(reset);await loadOutfits();render()}
 
 /* 弹窗 */
 function sheet(html){
