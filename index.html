@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>小衣橱</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg1:#f3effb;--bg2:#e4ddf4;--card:rgba(255,255,255,.72);--ink:#3d3756;--sub:#8b84a6;--acc:#8e82b8;--line:rgba(142,130,184,.22)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{font-family:-apple-system,"PingFang SC","Noto Sans SC",sans-serif;font-weight:300;color:var(--ink);min-height:100vh;
+background:radial-gradient(ellipse at 20% 0%,#fbf9ff 0,transparent 55%),linear-gradient(180deg,var(--bg1),var(--bg2));background-attachment:fixed;
+padding:env(safe-area-inset-top) 0 calc(96px + env(safe-area-inset-bottom))}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+header{position:sticky;top:0;z-index:5;padding:16px 18px 10px;backdrop-filter:blur(14px);background:rgba(243,239,251,.7)}
+.tabs{display:flex;gap:22px;font-size:17px}
+.tabs button{color:var(--sub);padding:2px 0 6px;border-bottom:1px solid transparent}
+.tabs button.on{color:var(--ink);border-color:var(--acc)}
+.tabs small{font-size:12px;margin-left:3px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0 2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:5px 13px;border-radius:99px;border:1px solid var(--line);font-size:13px;color:var(--sub)}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;padding:8px 18px}
+@media(min-width:700px){.grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;text-align:left;display:block;width:100%}
+.card .ph{aspect-ratio:3/4;background:#ece7f7 center/contain no-repeat}
+.card .t{padding:9px 11px 11px;font-size:13px;line-height:1.5}
+.card .t i{display:block;font-style:normal;color:var(--sub);font-size:11px}
+.empty,.more{text-align:center;color:var(--sub);padding:40px 0;font-size:14px}
+.more button{color:var(--acc);padding:10px 20px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 18px calc(12px + env(safe-area-inset-bottom));display:flex;justify-content:center;
+background:linear-gradient(180deg,transparent,rgba(228,221,244,.95) 40%)}
+.btn{background:var(--acc);color:#fff;padding:13px 30px;border-radius:99px;font-size:15px}
+.btn.ghost{background:none;color:var(--acc);border:1px solid var(--line)}
+.btn.warn{background:none;color:#b0708a}
+.sheet-bg{position:fixed;inset:0;z-index:10;background:rgba(61,55,86,.28);display:flex;align-items:flex-end;justify-content:center}
+.sheet{width:100%;max-width:520px;max-height:92vh;overflow-y:auto;background:#faf8fe;border-radius:16px 16px 0 0;padding:20px 20px calc(24px + env(safe-area-inset-bottom))}
+@media(min-width:700px){.sheet-bg{align-items:center}.sheet{border-radius:16px}}
+.sheet img.big{width:100%;max-height:52vh;object-fit:contain;background:#ece7f7;border-radius:8px}
+label{display:block;font-size:12px;color:var(--sub);margin:14px 0 5px}
+input,select,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--acc)}
+.row{display:flex;gap:10px;margin-top:20px}.row>*{flex:1}
+.login{max-width:320px;margin:22vh auto 0;padding:0 24px;text-align:center}
+.login h1{font-weight:200;font-size:30px;letter-spacing:.2em;margin:0 0 28px}
+.login input{margin-bottom:10px;text-align:center}
+.msg{color:#b0708a;font-size:13px;min-height:20px;margin-top:8px}
+.prev{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px}
+.prev div{aspect-ratio:1;background:#ece7f7 center/cover;border-radius:6px}
+.toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 16px;border-radius:99px;font-size:13px;z-index:20}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const SB_URL='https://zkpctzxyqpiiqxvnmauo.supabase.co';
+const SB_KEY='sb_publishable_NJHFMZkxHrnFsu98NJNx-A_OoCwcbqQ';
+const sb=supabase.createClient(SB_URL,SB_KEY);
+const CATS=['上衣','裙裤','外套','鞋包','配饰','家居服/睡衣','其他'];
+const STATUS={wearing:'在穿',idle:'闲置',to_sell:'想出手',sold:'已出手'};
+const PAGE=24;
+let S={uid:null,tab:'wearing',cat:'全部',items:[],count:{},more:false,urls:{}};
+const $=s=>document.querySelector(s);
+const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(t){const e=document.createElement('div');e.className='toast';e.textContent=t;document.body.append(e);setTimeout(()=>e.remove(),2200)}
+
+/* 登录 */
+function loginView(msg=''){
+  $('#app').innerHTML=`<div class="login"><h1>小衣橱</h1>
+  <input id="em" type="email" placeholder="邮箱" autocomplete="username">
+  <input id="pw" type="password" placeholder="密码" autocomplete="current-password">
+  <button class="btn" style="width:100%;margin-top:6px" id="go">登录</button><div class="msg">${msg}</div></div>`;
+  $('#go').onclick=async()=>{
+    const {error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
+    if(error)loginView('邮箱或密码不对，请重试');else init();
+  };
+}
+
+/* 数据 */
+const isIdle=t=>t==='idle'?['idle','to_sell']:['wearing'];
+async function counts(){
+  const {data}=await sb.from('items').select('status');
+  S.count={wearing:0,idle:0};
+  (data||[]).forEach(r=>{if(r.status==='wearing')S.count.wearing++;else if(r.status==='idle'||r.status==='to_sell')S.count.idle++});
+}
+async function load(reset=true){
+  if(reset){S.items=[]}
+  let q=sb.from('items').select('*').in('status',isIdle(S.tab)).order('created_at',{ascending:false}).range(S.items.length,S.items.length+PAGE-1);
+  if(S.cat!=='全部')q=q.eq('category',S.cat);
+  const {data,error}=await q;
+  if(error){toast('加载失败：'+error.message);return}
+  const paths=data.filter(i=>i.image_path&&!S.urls[i.image_path]).map(i=>i.image_path);
+  if(paths.length){
+    const {data:u}=await sb.storage.from('clothes').createSignedUrls(paths,86400);
+    (u||[]).forEach(x=>{if(x.signedUrl)S.urls[x.path]=x.signedUrl});
+  }
+  S.items=S.items.concat(data);S.more=data.length===PAGE;
+}
+
+/* 主界面 */
+async function render(){
+  const cats=['全部',...CATS];
+  $('#app').innerHTML=`<header>
+    <div class="tabs"><button data-t="wearing" class="${S.tab==='wearing'?'on':''}">我的衣橱<small>${S.count.wearing||0}</small></button>
+    <button data-t="idle" class="${S.tab==='idle'?'on':''}">闲置<small>${S.count.idle||0}</small></button></div>
+    <div class="chips">${cats.map(c=>`<button class="chip ${S.cat===c?'on':''}" data-c="${c}">${c}</button>`).join('')}</div></header>
+    ${S.items.length?`<div class="grid">${S.items.map(i=>`<button class="card" data-id="${i.id}">
+      <div class="ph" style="background-image:url('${S.urls[i.image_path]||''}')"></div>
+      <div class="t">${esc(i.name)}<i>${[i.color,i.category,i.status==='to_sell'?'想出手':''].filter(Boolean).join(' / ')}</i></div></button>`).join('')}</div>`
+      :'<div class="empty">这里还是空的<br>点下方「添加衣服」上传商家图</div>'}
+    ${S.more?'<div class="more"><button id="more">再显示一些</button></div>':''}
+    <div class="bar"><button class="btn" id="add">添加衣服</button></div>`;
+  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=async()=>{S.tab=b.dataset.t;await load();render()});
+  document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{S.cat=b.dataset.c;await load();render()});
+  document.querySelectorAll('.card').forEach(b=>b.onclick=()=>detail(S.items.find(i=>i.id===b.dataset.id)));
+  $('#add').onclick=addSheet;
+  const m=$('#more');if(m)m.onclick=async()=>{await load(false);render()};
+}
+async function refresh(reset=true){await counts();await load(reset);render()}
+
+/* 弹窗 */
+function sheet(html){
+  const bg=document.createElement('div');bg.className='sheet-bg';
+  bg.innerHTML=`<div class="sheet">${html}</div>`;
+  bg.onclick=e=>{if(e.target===bg)bg.remove()};
+  document.body.append(bg);return bg;
+}
+function compress(file,max=900){
+  return new Promise((res,rej)=>{
+    const img=new Image(),u=URL.createObjectURL(file);
+    img.onload=()=>{const r=Math.min(1,max/Math.max(img.width,img.height));
+      const c=document.createElement('canvas');c.width=img.width*r;c.height=img.height*r;
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
+      c.toBlob(b=>b?res(b):rej(),'image/jpeg',.82)};
+    img.onerror=rej;img.src=u;
+  });
+}
+function addSheet(){
+  let files=[];
+  const bg=sheet(`<h3 style="font-weight:300;margin:0 0 6px">添加衣服</h3>
+    <input type="file" id="f" accept="image/*" multiple hidden>
+    <button class="btn ghost" style="width:100%" id="pick">选择商家图（可多选）</button>
+    <div class="prev" id="pv"></div>
+    <label>放入</label><select id="st"><option value="wearing">我的衣橱</option><option value="idle">闲置</option></select>
+    <label>分类（可稍后单件修改）</label><select id="ct">${CATS.map(c=>`<option>${c}</option>`).join('')}</select>
+    <div class="row"><button class="btn ghost" id="cx">取消</button><button class="btn" id="ok">上传</button></div>`);
+  const f=bg.querySelector('#f');
+  bg.querySelector('#pick').onclick=()=>f.click();
+  f.onchange=()=>{files=[...f.files];bg.querySelector('#pv').innerHTML=files.slice(0,12).map(x=>`<div style="background-image:url('${URL.createObjectURL(x)}')"></div>`).join('');
+    bg.querySelector('#pick').textContent=`已选 ${files.length} 张`};
+  bg.querySelector('#cx').onclick=()=>bg.remove();
+  bg.querySelector('#ok').onclick=async()=>{
+    if(!files.length)return toast('先选择图片');
+    const ok=bg.querySelector('#ok');ok.disabled=true;let n=0;
+    for(const file of files){
+      ok.textContent=`上传中 ${n+1}/${files.length}`;
+      try{
+        const blob=await compress(file);
+        const path=`${S.uid}/${Date.now()}-${Math.random().toString(36).slice(2,8)}.jpg`;
+        const up=await sb.storage.from('clothes').upload(path,blob,{contentType:'image/jpeg'});
+        if(up.error)throw up.error;
+        const {error}=await sb.from('items').insert({name:file.name.replace(/\.[^.]+$/,'').slice(0,40)||'未命名',
+          category:bg.querySelector('#ct').value,status:bg.querySelector('#st').value,image_path:path});
+        if(error)throw error;n++;
+      }catch(e){toast('有一张失败：'+(e.message||e))}
+    }
+    bg.remove();S.tab=bg.querySelector?S.tab:S.tab;toast(`已添加 ${n} 件`);await refresh();
+  };
+}
+function detail(it){
+  const bg=sheet(`<img class="big" src="${S.urls[it.image_path]||''}" alt="">
+    <label>名称</label><input id="n" value="${esc(it.name)}">
+    <label>分类</label><select id="c">${CATS.map(c=>`<option ${c===it.category?'selected':''}>${c}</option>`).join('')}</select>
+    <label>颜色</label><input id="co" value="${esc(it.color)}">
+    <label>场景 / 风格</label><input id="sc" value="${esc(it.scene)}">
+    <label>状态</label><select id="s">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}" ${k===it.status?'selected':''}>${v}</option>`).join('')}</select>
+    <label>最后穿过</label><input id="lw" type="date" value="${it.last_worn||''}">
+    <label>备注</label><textarea id="nt" rows="2">${esc(it.note)}</textarea>
+    <div class="row"><button class="btn ghost" id="mv">${it.status==='wearing'?'移入闲置':'移回衣橱'}</button><button class="btn" id="sv">保存</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn warn" id="dl">删除</button></div>`);
+  const upd=async(patch,msg)=>{
+    const {error}=await sb.from('items').update(patch).eq('id',it.id);
+    if(error)return toast('保存失败：'+error.message);
+    bg.remove();toast(msg);refresh();
+  };
+  bg.querySelector('#sv').onclick=()=>upd({name:bg.querySelector('#n').value.trim()||'未命名',category:bg.querySelector('#c').value,
+    color:bg.querySelector('#co').value.trim()||null,scene:bg.querySelector('#sc').value.trim()||null,status:bg.querySelector('#s').value,
+    last_worn:bg.querySelector('#lw').value||null,note:bg.querySelector('#nt').value.trim()||null},'已保存');
+  bg.querySelector('#mv').onclick=()=>upd({status:it.status==='wearing'?'idle':'wearing'},it.status==='wearing'?'已移入闲置':'已移回衣橱');
+  bg.querySelector('#dl').onclick=async function(){
+    if(this.dataset.s!=='1'){this.dataset.s='1';this.textContent='再点一次确认删除';return}
+    if(it.image_path)await sb.storage.from('clothes').remove([it.image_path]);
+    const {error}=await sb.from('items').delete().eq('id',it.id);
+    if(error)return toast('删除失败：'+error.message);
+    bg.remove();toast('已删除');refresh();
+  };
+}
+
+async function init(){
+  const {data}=await sb.auth.getSession();
+  if(!data.session)return loginView();
+  S.uid=data.session.user.id;await refresh();
+}
+init();
+</script>
+</body>
+</html>
